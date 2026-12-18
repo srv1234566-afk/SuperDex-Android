@@ -1,5 +1,7 @@
 package com.superdex.ui
 
+import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -21,13 +23,14 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -40,6 +43,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -53,19 +57,21 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.core.graphics.drawable.toBitmap
 import com.superdex.apps.AppContent
 import com.superdex.data.AppId
 import com.superdex.data.CalendarStore
 import com.superdex.data.DexNotification
+import com.superdex.data.InstalledAndroidApp
 import com.superdex.data.SystemControls
+import com.superdex.data.queryInstalledAndroidApps
 import com.superdex.wm.WindowFrame
-import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
-
+import kotlinx.coroutines.delay
 private val TASKBAR_HEIGHT = 56.dp
 private val PINNED = listOf(AppId.FILES, AppId.BROWSER, AppId.NOTES, AppId.TERMINAL)
 
@@ -480,21 +486,45 @@ private fun PanelSurface(modifier: Modifier, content: @Composable ColumnScope.()
 @Composable
 private fun LauncherPanel(modifier: Modifier, onClose: () -> Unit) {
     val env = LocalDex.current
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
-    val apps = remember(query) { AppId.entries.filter { it.title.contains(query.trim(), ignoreCase = true) } }
+    var refreshKey by remember { mutableIntStateOf(0) }
+    var installedApps by remember { mutableStateOf<List<InstalledAndroidApp>>(emptyList()) }
+
+    // Muat ulang daftar ketika launcher dibuka atau tombol refresh ditekan.
+    LaunchedEffect(refreshKey) {
+        installedApps = runCatching { queryInstalledAndroidApps(context) }.getOrDefault(emptyList())
+    }
+
+    val normalizedQuery = query.trim()
+    val builtInApps = remember(normalizedQuery) {
+        AppId.entries.filter { it.title.contains(normalizedQuery, ignoreCase = true) }
+    }
+    val externalApps = remember(installedApps, normalizedQuery) {
+        installedApps.filter { it.label.contains(normalizedQuery, ignoreCase = true) }
+    }
 
     PanelSurface(modifier) {
         OutlinedTextField(
-            value = query, onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
             leadingIcon = { Icon(Icons.Default.Search, null) },
+            trailingIcon = {
+                IconButton(onClick = { refreshKey++ }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Muat ulang aplikasi")
+                }
+            },
             placeholder = { Text("Cari aplikasi") },
             shape = RoundedCornerShape(16.dp)
         )
-        Spacer(Modifier.height(12.dp))
-        if (apps.isEmpty()) {
+        Spacer(Modifier.height(10.dp))
+
+        if (builtInApps.isEmpty() && externalApps.isEmpty()) {
             Text(
-                "Tidak ada aplikasi bernama \"$query\"",
+                if (normalizedQuery.isBlank()) "Tidak ada aplikasi yang ditemukan"
+                else "Tidak ada aplikasi bernama \"$normalizedQuery\"",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 24.dp).fillMaxWidth(),
                 textAlign = TextAlign.Center
@@ -503,22 +533,67 @@ private fun LauncherPanel(modifier: Modifier, onClose: () -> Unit) {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(84.dp),
                 modifier = Modifier.weight(1f, fill = false),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                items(apps, key = { it.name }) { app ->
-                    Column(
-                        Modifier.clip(RoundedCornerShape(14.dp))
-                            .clickable { env.wm.open(app); onClose() }.padding(8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        AppBadge(app, 52.dp)
-                        Spacer(Modifier.height(6.dp))
-                        Text(app.title, fontSize = 12.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurface)
+                if (builtInApps.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            "Aplikasi SuperDex",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 6.dp, top = 4.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(builtInApps, key = { "builtin-${it.name}" }) { app ->
+                        Column(
+                            Modifier.clip(RoundedCornerShape(14.dp))
+                                .clickable { env.wm.open(app); onClose() }
+                                .padding(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            AppBadge(app, 52.dp)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                app.title,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (externalApps.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            "Aplikasi di HP (${externalApps.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(externalApps, key = { "external-${it.packageName}" }) { app ->
+                        ExternalAppTile(app = app) {
+                            val launchIntent = context.packageManager.getLaunchIntentForPackage(app.packageName)
+                            if (launchIntent == null) {
+                                Toast.makeText(context, "Aplikasi ${app.label} tidak bisa dibuka", Toast.LENGTH_SHORT).show()
+                            } else {
+                                runCatching {
+                                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    context.startActivity(launchIntent)
+                                    onClose()
+                                }.onFailure {
+                                    Toast.makeText(context, "Gagal membuka ${app.label}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { env.wm.showDesktop(); onClose() }) {
@@ -534,6 +609,43 @@ private fun LauncherPanel(modifier: Modifier, onClose: () -> Unit) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ExternalAppTile(app: InstalledAndroidApp, onClick: () -> Unit) {
+    val iconBitmap = remember(app.packageName) {
+        runCatching { app.icon.toBitmap(width = 96, height = 96).asImageBitmap() }.getOrNull()
+    }
+    Column(
+        Modifier.clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (iconBitmap != null) {
+            Image(
+                bitmap = iconBitmap,
+                contentDescription = app.label,
+                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(13.dp))
+            )
+        } else {
+            Box(
+                Modifier.size(52.dp).clip(RoundedCornerShape(13.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Android, contentDescription = app.label, tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            app.label,
+            fontSize = 12.sp,
+            maxLines = 1,
+            color = MaterialTheme.colorScheme.onSurface,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
