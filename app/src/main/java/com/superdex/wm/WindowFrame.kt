@@ -175,7 +175,7 @@ private fun TitleBar(win: WindowState, wm: WindowManager, focused: Boolean) {
                 }
 }
 .pointerInput(win.id) {
-    androidx.compose.foundation.gestures.detectTapGestures(onDoubleTap = { wm.toggleMaximize(win.id) })
+    detectTapGestures(onDoubleTap = { wm.toggleMaximize(win.id) })
 }
             .padding(start = 12.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically
