@@ -1,5 +1,6 @@
 package com.superdex.ui
 
+import android.app.ActivityOptions
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -114,6 +115,8 @@ private fun Desktop(env: DexEnv, width: Dp, height: Dp) {
     val wm = env.wm
     val st = env.state
     val density = LocalDensity.current
+    // BoxWithConstraints memberi ukuran area aktual. Saat layar diputar, di-resize,
+    // atau Activity dipindah ke desktop/window mode layar eksternal, ukuran ini berubah.
     val areaH = height - TASKBAR_HEIGHT
     val wPx = with(density) { width.roundToPx() }
     val hPx = with(density) { areaH.roundToPx() }
@@ -582,7 +585,12 @@ private fun LauncherPanel(modifier: Modifier, onClose: () -> Unit) {
                             } else {
                                 runCatching {
                                     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    context.startActivity(launchIntent)
+                                    val launchOptions = ActivityOptions.makeCustomAnimation(
+                                        context,
+                                        android.R.anim.fade_in,
+                                        android.R.anim.fade_out
+                                    ).toBundle()
+                                    context.startActivity(launchIntent, launchOptions)
                                     onClose()
                                 }.onFailure {
                                     Toast.makeText(context, "Gagal membuka ${app.label}", Toast.LENGTH_SHORT).show()

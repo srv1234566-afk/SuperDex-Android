@@ -1,6 +1,7 @@
 package com.superdex.wm
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /**
  * Bingkai jendela: bilah judul (seret untuk memindah, ketuk dua kali untuk maximize),
@@ -71,9 +73,21 @@ fun WindowFrame(
     // Animasi muncul / minimize / maximize
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
-    val visible = appeared && !win.minimized
-    val anim by animateFloatAsState(if (visible) 1f else 0f, tween(200), label = "winVis")
-    val hidden = win.minimized && anim < 0.01f
+    val visible = appeared && !win.minimized && !win.closing
+    val anim by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "winVisibility"
+    )
+    val hidden = (win.minimized || win.closing) && anim < 0.01f
+
+    // Biarkan jendela menyelesaikan animasi keluar sebelum benar-benar dihapus.
+    LaunchedEffect(win.closing) {
+        if (win.closing) {
+            delay(240)
+            wm.finishClose(win.id)
+        }
+    }
 
     val fullW = areaWidthPx
     val fullH = areaHeightPx

@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.superdex.data.AppId
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** Satu jendela aplikasi. Semua ukuran dalam piksel. */
 class WindowState(val id: Int, val app: AppId, x: Int, y: Int, w: Int, h: Int) {
@@ -15,6 +17,7 @@ class WindowState(val id: Int, val app: AppId, x: Int, y: Int, w: Int, h: Int) {
     var h by mutableIntStateOf(h)
     var minimized by mutableStateOf(false)
     var maximized by mutableStateOf(false)
+    var closing by mutableStateOf(false)
 }
 
 /**
@@ -35,8 +38,43 @@ class WindowManager {
     val minW get() = (320 * density).toInt()
     val minH get() = (240 * density).toInt()
 
-    /** Dipanggil setiap kali ukuran area desktop berubah (rotasi, monitor eksternal, split screen). */
+    /**
+     * Dipanggil setiap kali area aplikasi berubah (rotasi, resize window, split screen,
+     * atau desktop/windowing pada layar eksternal). Ukuran jendela disimpan dalam px,
+     * sehingga saat density/ukuran layar berubah kita konversi lewat dp dan tata ulang
+     * posisi serta ukuran agar jendela tidak tertinggal dengan ukuran layar sebelumnya.
+     */
     fun updateMetrics(widthPx: Int, heightPx: Int, density: Float, compact: Boolean) {
+        if (widthPx <= 0 || heightPx <= 0 || density <= 0f) return
+
+        val oldWidth = deskW
+        val oldHeight = deskH
+        val oldDensity = this.density.coerceAtLeast(0.1f)
+
+        if (oldWidth > 0 && oldHeight > 0 &&
+            (oldWidth != widthPx || oldHeight != heightPx || oldDensity != density)
+        ) {
+            val oldAreaDp = (oldWidth / oldDensity) * (oldHeight / oldDensity)
+            val newAreaDp = (widthPx / density) * (heightPx / density)
+            val scale = if (oldAreaDp > 0f && newAreaDp > 0f) {
+                sqrt(newAreaDp / oldAreaDp).coerceIn(0.70f, 1.75f)
+            } else 1f
+
+            windows.filterNot { it.maximized || it.closing }.forEach { win ->
+                val centerXRatio = (win.x + win.w / 2f) / oldWidth.toFloat()
+                val centerYRatio = (win.y + win.h / 2f) / oldHeight.toFloat()
+                val minWidth = minOf((320f * density).roundToInt(), widthPx)
+                val minHeight = minOf((240f * density).roundToInt(), heightPx)
+
+                win.w = (win.w / oldDensity * density * scale)
+                    .roundToInt().coerceIn(minWidth, widthPx)
+                win.h = (win.h / oldDensity * density * scale)
+                    .roundToInt().coerceIn(minHeight, heightPx)
+                win.x = (centerXRatio * widthPx - win.w / 2f).roundToInt()
+                win.y = (centerYRatio * heightPx - win.h / 2f).roundToInt()
+            }
+        }
+
         deskW = widthPx
         deskH = heightPx
         this.density = density
@@ -60,7 +98,7 @@ class WindowManager {
     }
 
     fun focus(id: Int) {
-        val win = windows.firstOrNull { it.id == id } ?: return
+        val win = windows.firstOrNull { it.id == id && !it.closing } ?: return
         win.minimized = false
         if (windows.last() !== win) {
             windows.remove(win)
@@ -69,18 +107,29 @@ class WindowManager {
         focusedId = id
     }
 
+    /** Mulai animasi tutup; jendela dihapus setelah animasi selesai di WindowFrame. */
     fun close(id: Int) {
-        windows.removeAll { it.id == id }
+        val win = windows.firstOrNull { it.id == id } ?: return
+        if (win.closing) return
+        win.closing = true
         if (focusedId == id) focusTopVisible()
     }
 
+    /** Dipanggil oleh WindowFrame setelah animasi tutup selesai. */
+    fun finishClose(id: Int) {
+        windows.removeAll { it.id == id }
+        if (focusedId == id || windows.none { it.id == focusedId && !it.minimized && !it.closing }) {
+            focusTopVisible()
+        }
+    }
+
     fun minimize(id: Int) {
-        windows.firstOrNull { it.id == id }?.minimized = true
+        windows.firstOrNull { it.id == id && !it.closing }?.minimized = true
         if (focusedId == id) focusTopVisible()
     }
 
     fun toggleMaximize(id: Int) {
-        val win = windows.firstOrNull { it.id == id } ?: return
+        val win = windows.firstOrNull { it.id == id && !it.closing } ?: return
         win.maximized = !win.maximized
         if (!win.maximized) clamp(win)
         focus(id)
@@ -88,7 +137,7 @@ class WindowManager {
 
     /** Klik ikon di taskbar: buka / fokus / minimize. */
     fun toggleFromTaskbar(app: AppId) {
-        val win = windows.firstOrNull { it.app == app }
+        val win = windows.firstOrNull { it.app == app && !it.closing }
         when {
             win == null -> open(app)
             win.minimized -> focus(win.id)
@@ -140,6 +189,6 @@ class WindowManager {
     }
 
     private fun focusTopVisible() {
-        focusedId = windows.lastOrNull { !it.minimized }?.id ?: -1
+        focusedId = windows.lastOrNull { !it.minimized && !it.closing }?.id ?: -1
     }
 }
